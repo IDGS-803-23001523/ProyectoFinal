@@ -1,0 +1,35 @@
+name: Continuous Deployment - Kubernetes y Feature Flags
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version a desplegar (ej. 1.0.0 o latest)"
+        required: true
+        default: "1.0.0"
+      feature_combos:
+        description: "Activar Feature Flag combos"
+        type: choice
+        options: [ "false", "true" ]
+        default: "false"
+
+jobs:
+  deploy:
+    runs-on: [ self-hosted, Windows, X64 ]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Descargar imagen y cargar en kind
+        shell: powershell
+        run: |
+          $repo = "${{ github.repository }}".ToLower()
+          docker pull ghcr.io/$repo:${{ inputs.version }}
+          docker tag ghcr.io/$repo:${{ inputs.version }} cinepass-api:${{ inputs.version }}
+          kind load docker-image cinepass-api:${{ inputs.version }} --name devops-clase
+      - name: Desplegar con ConfigMap de Feature Flag
+        shell: powershell
+        run: |
+          kubectl apply -f k8s/app.yml
+          kubectl create configmap cinepass-flags --from-literal=FEATURE_COMBOS=${{ inputs.feature_combos }} --dry-run=client -o yaml | kubectl apply -f -
+          kubectl set image deployment/cinepass-api cinepass=cinepass-api:${{ inputs.version }}
+          kubectl rollout restart deployment/cinepass-api
+          kubectl rollout status deployment/cinepass-api --timeout=120s
